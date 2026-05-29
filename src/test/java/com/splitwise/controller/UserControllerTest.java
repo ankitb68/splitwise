@@ -1,7 +1,9 @@
 package com.splitwise.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.splitwise.model.Transaction;
 import com.splitwise.model.User;
+import com.splitwise.repository.TransactionRepository;
 import com.splitwise.repository.UserRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -12,9 +14,12 @@ import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.math.BigDecimal;
+import java.util.List;
 import java.util.Map;
 
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -31,6 +36,9 @@ class UserControllerTest {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private TransactionRepository transactionRepository;
 
     // -----------------------------------------------------------------------
     // POST /api/v1/users
@@ -123,6 +131,66 @@ class UserControllerTest {
         mockMvc.perform(get("/api/v1/users"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.email == 'zara@example.com')]").exists());
+    }
+
+    // -----------------------------------------------------------------------
+    // DELETE /api/v1/users/{id}
+    // -----------------------------------------------------------------------
+
+    @Test
+    @DisplayName("DELETE /users/{id} — settled user is deleted, returns 204")
+    void deleteUser_settled_returns204() throws Exception {
+        User user = userRepository.save(User.builder().name("Settled Sam").email("sam@example.com").build());
+
+        mockMvc.perform(delete("/api/v1/users/{id}", user.getId()))
+                .andExpect(status().isNoContent());
+
+        assertFalse(userRepository.existsById(user.getId()));
+    }
+
+    @Test
+    @DisplayName("DELETE /users/{id} — non-existent user returns 404")
+    void deleteUser_notFound_returns404() throws Exception {
+        mockMvc.perform(delete("/api/v1/users/{id}", 999999L))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("DELETE /users/{id} — user with outstanding balance returns 422")
+    void deleteUser_outstandingBalance_returns422() throws Exception {
+        User payer = userRepository.save(User.builder().name("Rich Rick").email("rick@example.com").build());
+        User participant = userRepository.save(User.builder().name("Owes Owen").email("owen@example.com").build());
+
+        transactionRepository.save(Transaction.builder()
+                .payer(payer)
+                .participants(List.of(payer, participant))
+                .amount(new BigDecimal("100.00"))
+                .description("Dinner")
+                .build());
+
+        // participant owes money — cannot be deleted
+        mockMvc.perform(delete("/api/v1/users/{id}", participant.getId()))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.message").value(containsString("outstanding balance")));
+    }
+
+    @Test
+    @DisplayName("DELETE /users/{id} — payer with unsettled transaction returns 422")
+    void deleteUser_payerWithUnsettledTransaction_returns422() throws Exception {
+        User payer = userRepository.save(User.builder().name("Paying Pete").email("pete@example.com").build());
+        User participant = userRepository.save(User.builder().name("Debtor Dan").email("dan@example.com").build());
+
+        transactionRepository.save(Transaction.builder()
+                .payer(payer)
+                .participants(List.of(payer, participant))
+                .amount(new BigDecimal("60.00"))
+                .description("Lunch")
+                .build());
+
+        // payer is owed money — cannot be deleted
+        mockMvc.perform(delete("/api/v1/users/{id}", payer.getId()))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.message").value(containsString("outstanding balance")));
     }
 
     // -----------------------------------------------------------------------

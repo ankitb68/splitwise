@@ -111,6 +111,27 @@ public class TransactionService {
                 .build();
     }
 
+    @Transactional
+    public void deleteUserIfSettled(Long userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", userId));
+
+        UserBalanceSummary summary = buildSummary(user);
+        if (summary.getNetBalance().compareTo(BigDecimal.ZERO) != 0) {
+            throw new BusinessValidationException(
+                    "Cannot delete user (userId=" + userId + "): outstanding balance of "
+                            + summary.getNetBalance().abs() + ". Settle all dues before deleting.");
+        }
+
+        transactionRepository.findByParticipant(user).forEach(t -> t.getParticipants().remove(user));
+        transactionRepository.findByPayer(user).forEach(t -> {
+            // Orphan cleanup is handled by cascade; just clear payer ref isn't enough —
+            // delete payer-owned transactions to keep data consistent.
+            transactionRepository.delete(t);
+        });
+        userRepository.delete(user);
+    }
+
     private TransactionResponse toResponse(Transaction t) {
         BigDecimal splitAmount = t.getAmount().divide(
                 BigDecimal.valueOf(t.getParticipants().size()), 2, RoundingMode.HALF_UP);
