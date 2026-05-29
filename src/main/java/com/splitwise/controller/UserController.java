@@ -3,6 +3,7 @@ package com.splitwise.controller;
 import com.splitwise.exception.DuplicateResourceException;
 import com.splitwise.model.User;
 import com.splitwise.repository.UserRepository;
+import com.splitwise.service.TransactionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -28,6 +29,7 @@ import java.util.List;
 public class UserController {
 
     private final UserRepository userRepository;
+    private final TransactionService transactionService;
 
     @Operation(summary = "Create a new user")
     @ApiResponses({
@@ -54,6 +56,18 @@ public class UserController {
     @GetMapping
     public ResponseEntity<List<User>> getAllUsers() {
         return ResponseEntity.ok(userRepository.findAll());
+    }
+
+    @Operation(summary = "Delete a user if their bill is cleared")
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", description = "User deleted successfully"),
+        @ApiResponse(responseCode = "404", description = "User not found"),
+        @ApiResponse(responseCode = "422", description = "User has an outstanding balance and cannot be deleted")
+    })
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteUser(@PathVariable Long id) {
+        transactionService.deleteUserIfSettled(id);
+        return ResponseEntity.noContent().build();
     }
 
     @Data
